@@ -10,6 +10,7 @@ import {
   getDocs,
   getDocsFromServer,
   writeBatch,
+  runTransaction,
   arrayUnion,
   query,
   where,
@@ -26,7 +27,7 @@ import {
 import { auth, db, getProvisioningAuth } from './firebase';
 import { useAuth } from './contexts/AuthContext';
 import {
-  AppUser, Business, BusinessDraft, Campaign, CampaignDraft, CampaignStatus, Client, ClientReview,
+  AppUser, Business, BusinessDraft, Checkin, CheckinTask, Campaign, CampaignDraft, CampaignStatus, Client, ClientReview,
   Comment, ContentItem, ContentStatus, FolderColor, Idea, IdeaStatus, Lead, LeadDraft,
   LeadLostReason, LeadPotential, LeadStatus, MediaType, Platform, Share,
 } from './types';
@@ -1436,13 +1437,123 @@ export function useLeadActivity(leadId: string | undefined) {
   return { entries, loading };
 }
 
+// ─── Daily check-ins ─────────────────────────────────────────────────────────
+
+// checkins/{day}_{userId}: one document per person per day, so the morning
+// brief, the person's phone and their laptop all land on the same one.
+function checkinsCol() {
+  return collection(db, 'checkins');
+}
+
+export interface CheckinOwner {
+  id: string;
+  name: string;
+}
+
+type CheckinPatch = Partial<Pick<Checkin, 'tasks' | 'blockers' | 'tomorrow'>> & {
+  closedAt?: number | null;
+};
+
+/**
+ * Every check-in from `fromDay` on, for the whole team. A few hundred small
+ * documents a month, so one listener carries the team view, the person's own
+ * day and the carry-over from their last one.
+ */
+export function useCheckins(fromDay: string, enabled = true) {
+  const { currentUser } = useAuth();
+  const allowed = enabled && !!currentUser && currentUser.role !== 'client';
+  const [checkins, setCheckins] = useState<Checkin[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!allowed) {
+      setCheckins([]);
+      setLoading(false);
+      return;
+    }
+    setLoading(true);
+    const unsubscribe = onSnapshot(
+      query(checkinsCol(), where('day', '>=', fromDay)),
+      (snap) => {
+        setCheckins(snap.docs.map((d) => {
+          const data = d.data() as Omit<Checkin, 'id'>;
+          return { ...data, tasks: data.tasks ?? [], blockers: data.blockers ?? '', tomorrow: data.tomorrow ?? '', id: d.id };
+        }));
+        setLoading(false);
+      },
+      (err) => {
+        console.error('[limi] check-ins subscription failed', err);
+        setLoading(false);
+      }
+    );
+    return unsubscribe;
+  }, [allowed, fromDay]);
+
+  // Read, change, write in a transaction: the brief may be adding a point to
+  // someone's list in the same minute they tick one off, and a plain write of
+  // the whole list would drop one of the two.
+  const changeCheckin = useCallback(
+    async (day: string, owner: CheckinOwner, change: (current: Checkin | undefined) => CheckinPatch) => {
+      const ref = doc(checkinsCol(), `${day}_${owner.id}`);
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        const current = snap.exists()
+          ? ({ ...(snap.data() as Omit<Checkin, 'id'>), id: snap.id } as Checkin)
+          : undefined;
+        const patch = change(current);
+        const now = Date.now();
+        const { closedAt, ...rest } = patch;
+        const fields: Record<string, unknown> = { ...rest, updatedAt: now };
+        if (closedAt !== undefined) fields.closedAt = closedAt === null ? deleteField() : closedAt;
+        if (current) {
+          tx.update(ref, fields);
+        } else {
+          const fresh: Omit<Checkin, 'id'> = {
+            day, userId: owner.id, userName: owner.name, tasks: [], blockers: '', tomorrow: '',
+            createdAt: now, updatedAt: now,
+          };
+          if (typeof fields.closedAt !== 'number') delete fields.closedAt;
+          tx.set(ref, { ...fresh, ...fields });
+        }
+      });
+    },
+    []
+  );
+
+  const changeTasks = useCallback(
+    (day: string, owner: CheckinOwner, change: (tasks: CheckinTask[]) => CheckinTask[]) =>
+      changeCheckin(day, owner, (c) => ({ tasks: change(c?.tasks ?? []) })),
+    [changeCheckin]
+  );
+
+  const setText = useCallback(
+    (day: string, owner: CheckinOwner, field: 'blockers' | 'tomorrow', value: string) =>
+      changeCheckin(day, owner, () => ({ [field]: value })),
+    [changeCheckin]
+  );
+
+  const setClosed = useCallback(
+    (day: string, owner: CheckinOwner, closed: boolean) =>
+      changeCheckin(day, owner, () => ({ closedAt: closed ? Date.now() : null })),
+    [changeCheckin]
+  );
+
+  return { checkins, loading, changeTasks, setText, setClosed };
+}
+
 // ─── Users ───────────────────────────────────────────────────────────────────
 
-export function useUsers() {
+export function useUsers(enabled = true) {
   const [users, setUsers] = useState<AppUser[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
+    // Only an admin may list users; anyone else would just get a refusal.
+    if (!enabled) {
+      setUsers([]);
+      setLoading(false);
+      return;
+    }
     const q = query(collection(db, 'users'), orderBy('createdAt', 'asc'));
     const unsubscribe = onSnapshot(
       q,
@@ -1458,7 +1569,7 @@ export function useUsers() {
       }
     );
     return unsubscribe;
-  }, []);
+  }, [enabled]);
 
   // Creates the Auth account and its profile document. The profile is keyed by
   // the Auth UID so rules can resolve a caller's role from request.auth.uid.

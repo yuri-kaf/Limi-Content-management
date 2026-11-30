@@ -10,6 +10,7 @@ import LoginPage from './pages/LoginPage';
 import UserManagementPage from './pages/UserManagementPage';
 import PublicReviewPage from './pages/PublicReviewPage';
 import LeadsPage from './pages/LeadsPage';
+import TasksPage from './pages/TasksPage';
 import AppShell from './components/AppShell';
 import { FeedbackProvider } from './components/m3/Feedback';
 import Logo from './components/Logo';
@@ -73,6 +74,7 @@ function AuthenticatedRoutes() {
       <Route path="/" element={<AppShell><TodayPage /></AppShell>} />
       <Route path="/clients" element={<AppShell><ClientsPage /></AppShell>} />
       <Route path="/leads" element={<AppShell><LeadsPage /></AppShell>} />
+      <Route path="/tasks" element={<AppShell><TasksPage /></AppShell>} />
       <Route path="/profile" element={<AppShell><ProfilePage /></AppShell>} />
       {/* :tab is optional, so the bare /client/:id every older link uses still
           opens the default tab. */}

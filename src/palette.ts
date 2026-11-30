@@ -77,6 +77,7 @@ export function buildIndex(clients: Client[], user: AppUser | null): PaletteItem
     { id: 'page-profile', kind: 'page', label: 'Profile', detail: 'Your account', path: '/profile', keywords: 'account settings me' },
   ];
   if (!isClientRole) {
+    items.push({ id: 'page-tasks', kind: 'page', label: 'Tasks', detail: 'Daily plan and check-in', path: '/tasks', keywords: 'check in checklist standup brief blockers plan today tomorrow' });
     items.push({ id: 'page-leads', kind: 'page', label: 'Leads', detail: 'Businesses to win', path: '/leads', keywords: 'sales prospects pipeline crm follow up' });
   }
   if (user.role === 'admin') {

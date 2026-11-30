@@ -1,4 +1,4 @@
-import { LayoutGrid, Users, Home, Target, X } from '../icons';
+import { LayoutGrid, ListChecks, Users, Home, Target, X } from '../icons';
 import { NavModel } from '../nav';
 import FolderIcon from './FolderIcon';
 import Logo from './Logo';
@@ -34,6 +34,7 @@ export default function Sidebar({
 }: Props) {
   const dests: Dest[] = [
     { path: '/', label: 'Today', icon: Home },
+    ...(nav.showTasks ? [{ path: '/tasks', label: 'Tasks', icon: ListChecks }] : []),
     { path: '/clients', label: 'Clients', icon: LayoutGrid },
     ...(nav.showLeads
       ? [{ path: '/leads', label: 'Leads', icon: Target, badge: leadsDue, badgeLabel: `${leadsDue} follow-ups due` }]

@@ -231,6 +231,36 @@ export type LeadDraft = Omit<
   'id' | 'ownerEmail' | 'ownerName' | 'createdAt' | 'updatedAt' | 'statusAt' | 'clientId'
 >;
 
+// ─── Daily check-ins ─────────────────────────────────────────────────────────
+
+export interface CheckinTask {
+  id: string;
+  text: string;
+  done: boolean;
+  /** Done on top of the plan, added at night. */
+  extra?: boolean;
+  /** Who wrote the point, when it was not the person themselves (the brief). */
+  addedBy?: string;
+}
+
+// One person's day, at checkins/{day}_{userId}. The morning brief fills the
+// plan; at night the person ticks it, adds extras, blockers and tomorrow.
+export interface Checkin {
+  id: string;
+  /** A calendar day, 'YYYY-MM-DD', in the team's own time. */
+  day: string;
+  userId: string;
+  userName: string;
+  tasks: CheckinTask[];
+  blockers: string;
+  /** Tomorrow's plan, one point per line; it seeds the next day's list. */
+  tomorrow: string;
+  /** Set when the person closes the day at night. */
+  closedAt?: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface Client {
   id: string;
   name: string;

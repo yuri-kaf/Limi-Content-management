@@ -11,6 +11,7 @@ const nav: NavModel = {
   ],
   showTeam: true,
   showLeads: true,
+  showTasks: true,
 };
 
 function setup(over: Partial<ComponentProps<typeof Sidebar>> = {}) {
@@ -92,6 +93,7 @@ describe('Sidebar', () => {
         ],
         showTeam: false,
         showLeads: false,
+        showTasks: false,
       },
     });
     const colours = [...document.querySelectorAll('[data-folder-color]')].map((el) =>

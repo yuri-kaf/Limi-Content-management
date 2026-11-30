@@ -125,6 +125,23 @@ service cloud.firestore {
       }
     }
 
+    // Daily check-ins: one document per person per day, keyed day_userId.
+    // The whole team reads them and may write any of them, because whoever
+    // runs the morning brief types everyone's points in. The key must match
+    // the day and person inside, and neither can change afterwards, so a
+    // check-in can't be moved onto someone else. Only an admin deletes one.
+    match /checkins/{checkinId} {
+      allow read: if isAdmin() || isManager();
+      allow create: if (isAdmin() || isManager())
+        && request.resource.data.day is string
+        && request.resource.data.userId is string
+        && checkinId == request.resource.data.day + '_' + request.resource.data.userId;
+      allow update: if (isAdmin() || isManager())
+        && request.resource.data.day == resource.data.day
+        && request.resource.data.userId == resource.data.userId;
+      allow delete: if isAdmin();
+    }
+
     // Public review links. The document ID is an unguessable token and holding
     // it is the entire credential, so these carry a snapshot of one item rather
     // than granting access to the content collection.

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Search, CornerDownLeft, ArrowUp, ArrowDown, Hash, Home, SunMoon, LogOut, LayoutGrid, Target, User, Users } from '../icons';
+import { Search, CornerDownLeft, ArrowUp, ArrowDown, Hash, Home, SunMoon, LogOut, LayoutGrid, ListChecks, Target, User, Users } from '../icons';
 import { AppUser, Client } from '../types';
 import {
   KIND_LABELS, PaletteItem, buildIndex, groupResults, searchIndex,
@@ -25,6 +25,7 @@ function Leading({ item }: { item: PaletteItem }) {
     item.kind === 'page'
       ? (item.path === '/clients' ? <LayoutGrid size={18} />
         : item.path === '/leads' ? <Target size={18} />
+        : item.path === '/tasks' ? <ListChecks size={18} />
           : item.path === '/profile' ? <User size={18} />
             : item.path === '/users' ? <Users size={18} />
               : <Home size={18} />)

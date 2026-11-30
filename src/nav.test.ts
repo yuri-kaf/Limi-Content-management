@@ -64,12 +64,18 @@ describe('buildNav', () => {
   });
 
   it('is empty while the user is still resolving', () => {
-    expect(buildNav(clients, null)).toEqual({ clients: [], showTeam: false, showLeads: false });
+    expect(buildNav(clients, null)).toEqual({ clients: [], showTeam: false, showLeads: false, showTasks: false });
   });
 
   it('shows leads to the team and never to a client', () => {
     expect(buildNav(clients, user('admin')).showLeads).toBe(true);
     expect(buildNav(clients, user('social-media-manager')).showLeads).toBe(true);
     expect(buildNav(clients, user('client', ['bolt'])).showLeads).toBe(false);
+  });
+
+  it('shows daily tasks to the team and never to a client', () => {
+    expect(buildNav(clients, user('admin')).showTasks).toBe(true);
+    expect(buildNav(clients, user('social-media-manager')).showTasks).toBe(true);
+    expect(buildNav(clients, user('client', ['bolt'])).showTasks).toBe(false);
   });
 });

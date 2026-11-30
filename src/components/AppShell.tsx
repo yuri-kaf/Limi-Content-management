@@ -110,6 +110,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
       ? 'Team'
       : location.pathname === '/leads'
         ? 'Leads'
+      : location.pathname === '/tasks'
+        ? 'Tasks'
       : location.pathname === '/clients'
         ? 'Clients'
         : location.pathname === '/profile'
@@ -289,7 +291,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
           {/* Hidden inside a board, which is a drilled-into screen with a back
               arrow and a back swipe, and needs the 64px for posts. */}
           {!insideBoard && (
-            <BottomNav activePath={location.pathname} showLeads={nav.showLeads} onNavigate={go} />
+            <BottomNav activePath={location.pathname} showLeads={nav.showLeads} showTasks={nav.showTasks} onNavigate={go} />
           )}
         </div>
       </div>
