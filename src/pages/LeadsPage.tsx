@@ -3,13 +3,15 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { Plus, Search, Target, X, ExternalLink, MessageCircle } from '../icons';
 import { useFeedback } from '../components/m3/Feedback';
 import { Lead, LeadLostReason, LeadPotential, LeadSource, LeadStatus } from '../types';
-import { useClients, useLeads } from '../store';
+import { useClients, useLeads, useUsers } from '../store';
 import { useAuth } from '../contexts/AuthContext';
 import {
   LEAD_SORTS, LEAD_SOURCES, LEAD_STATUSES, LEAD_VIEWS, ago, dayOf, inView, isDue, leadStatus,
-  addedBy, leadAdders, matchesQuery, primaryHandle, profileUrl, sortLeads, whatsappUrl, addMonths,
-  type LeadSort, type LeadView,
+  matchesQuery, primaryHandle, profileUrl, sortLeads, whatsappUrl, addMonths,
+  assigneeOf, inScope, leadOwners, groupByDay, reachDay, dayTitle, dayGroupSummary, teamPeople,
+  type LeadScope, type LeadSort, type LeadView,
 } from '../leads';
+import DayGroup from '../components/leads/DayGroup';
 import { runWrite } from '../utils';
 import ToolbarSelect from '../components/ToolbarSelect';
 import LeadModal from '../components/leads/LeadModal';
@@ -20,7 +22,7 @@ import {
 } from '../components/leads/LeadBits';
 import {
   shellPad, faintText, bodyText, btnPrimarySm, btnGhostSm, btnIcon, workspaceTab, workspaceTabList,
-  rowList, emptyState, emptyTitle, emptyBody, card, chip, focusRingInset, input,
+  emptyState, emptyTitle, emptyBody, card, chip, focusRingInset, input, segmented, segItem,
 } from '../ui';
 
 const PAGE = 100;
@@ -65,9 +67,12 @@ export default function LeadsPage() {
   const { clients } = useClients();
   const {
     leads, loading, addLead, updateLead, setLeadStatus, setLeadPotential, setLeadFollowUp,
-    addLeadNote, onboardLead, bulkSetLeadStatus, deleteLead,
+    addLeadNote, onboardLead, bulkSetLeadStatus, deleteLead, setLeadAssignee, setLeadBrief,
   } = useLeads();
 
+  // My leads are the ones I work; Team is everyone else's. In the URL, so a
+  // refresh or a shared link keeps it.
+  const scope: LeadScope = params.get('scope') === 'team' ? 'team' : 'mine';
   const view = (LEAD_VIEWS.some((v) => v.id === params.get('view')) ? params.get('view') : 'active') as LeadView;
   const openId = params.get('lead');
 
@@ -87,6 +92,9 @@ export default function LeadsPage() {
   const now = Date.now();
   const today = dayOf(now);
   const isAdmin = currentUser?.role === 'admin';
+  const myEmail = currentUser?.email;
+  const { users } = useUsers(isAdmin);
+  const people = useMemo(() => teamPeople(users, leads, currentUser), [users, leads, currentUser]);
 
   // A new day changes what is due; the date is read on render, and this
   // re-renders at midnight-ish by ticking once a minute.
@@ -95,6 +103,19 @@ export default function LeadsPage() {
     const t = setInterval(() => tick((n) => n + 1), 60_000);
     return () => clearInterval(t);
   }, []);
+
+  function setScope(next: LeadScope) {
+    setParams((p) => {
+      const n = new URLSearchParams(p);
+      if (next === 'mine') n.delete('scope');
+      else n.set('scope', next);
+      return n;
+    }, { replace: true });
+    setOwner('all');
+    setStatusFilter('all');
+    setSelected(new Set());
+    setLimit(PAGE);
+  }
 
   function setView(next: LeadView) {
     setParams((p) => {
@@ -138,29 +159,35 @@ export default function LeadsPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const owners = useMemo(() => leadAdders(leads, currentUser?.email), [leads, currentUser?.email]);
+  const scoped = useMemo(() => leads.filter((l) => inScope(l, scope, myEmail)), [leads, scope, myEmail]);
+  const scopeCounts = useMemo(() => {
+    const active = (l: Lead) => leadStatus(l.status).group === 'active';
+    const mine = leads.filter((l) => inScope(l, 'mine', myEmail));
+    return { mine: mine.filter(active).length, team: leads.filter(active).length - mine.filter(active).length };
+  }, [leads, myEmail]);
+  const owners = useMemo(() => leadOwners(scoped), [scoped]);
 
   const counts = useMemo(() => {
     const c = {} as Record<LeadView, number>;
-    LEAD_VIEWS.forEach((v) => { c[v.id] = leads.filter((l) => inView(l, v.id, today)).length; });
+    LEAD_VIEWS.forEach((v) => { c[v.id] = scoped.filter((l) => inView(l, v.id, today)).length; });
     return c;
-  }, [leads, today]);
+  }, [scoped, today]);
 
   // Everything but the status chip, so the chips can count within it.
   const filteredBase = useMemo(
     () =>
-      leads.filter(
+      scoped.filter(
         (l) =>
           inView(l, view, today) &&
           matchesQuery(l, query) &&
           (source === 'all' || l.source === source) &&
-          (owner === 'all' || l.ownerEmail === owner) &&
+          (scope === 'mine' || owner === 'all' || assigneeOf(l).email === owner) &&
           (potential === 'any' ||
             (potential === '3' && l.potential === 3) ||
             (potential === '2+' && (l.potential ?? 0) >= 2) ||
             (potential === 'unrated' && !l.potential))
       ),
-    [leads, view, today, query, source, owner, potential]
+    [scoped, scope, view, today, query, source, owner, potential]
   );
 
   const visible = useMemo(
@@ -191,9 +218,9 @@ export default function LeadsPage() {
     setStatusFilter('all');
   }
 
-  const addedToday = leads.filter((l) => dayOf(l.createdAt) === today).length;
+  const addedToday = scoped.filter((l) => dayOf(l.createdAt) === today).length;
   const monthStart = today.slice(0, 7);
-  const onboardedThisMonth = leads.filter((l) => l.status === 'onboarded' && dayOf(l.statusAt ?? l.updatedAt).startsWith(monthStart)).length;
+  const onboardedThisMonth = scoped.filter((l) => l.status === 'onboarded' && dayOf(l.statusAt ?? l.updatedAt).startsWith(monthStart)).length;
   const dueCount = counts['follow-up'];
 
   const openLeadObj = openId ? leads.find((l) => l.id === openId) : undefined;
@@ -242,7 +269,22 @@ export default function LeadsPage() {
         {/* Header: the top bar already names the page, so this is just the
             numbers and the one action. */}
         <div className="flex items-center justify-between gap-3 mb-3">
-          <p className={`text-[13px] min-w-0 ${faintText}`}>
+          <div className="flex items-center gap-3 min-w-0">
+          <div className={segmented} role="tablist" aria-label="Whose leads">
+            {([['mine', 'My leads'], ['team', 'Team']] as [LeadScope, string][]).map(([id, label]) => (
+              <button
+                key={id}
+                role="tab"
+                aria-selected={scope === id}
+                onClick={() => setScope(id)}
+                className={segItem(scope === id)}
+              >
+                {label}
+                <span className="tabular-nums opacity-70">{scopeCounts[id]}</span>
+              </button>
+            ))}
+          </div>
+          <p className={`hidden md:block text-[13px] min-w-0 truncate ${faintText}`}>
             {loading
               ? 'Loading…'
               : [
@@ -252,6 +294,7 @@ export default function LeadsPage() {
                   onboardedThisMonth > 0 && `${onboardedThisMonth} onboarded this month`,
                 ].filter(Boolean).join(' · ')}
           </p>
+          </div>
           <button onClick={() => setModal({ mode: 'new' })} className={`${btnPrimarySm} flex-shrink-0 whitespace-nowrap`} title="New lead (N)" aria-label="New lead">
             <Plus size={16} />
             <span className="hidden sm:inline">New lead</span>
@@ -313,16 +356,15 @@ export default function LeadsPage() {
             <option value="2+">★★ and up</option>
             <option value="unrated">Not rated</option>
           </ToolbarSelect>
-          {/* Always there, so the team learns where it is, even while one
-              person has added every lead. */}
-          <ToolbarSelect value={owner} onChange={(e) => setOwner(e.target.value)} aria-label="Added by">
-            <option value="all">Added by anyone</option>
-            {owners.map((o) => (
-              <option key={o.email} value={o.email}>
-                {o.email === currentUser?.email ? `Added by me` : `Added by ${o.name}`} ({o.count})
-              </option>
-            ))}
-          </ToolbarSelect>
+          {/* In Team only: in My leads every lead is mine already. */}
+          {scope === 'team' && (
+            <ToolbarSelect value={owner} onChange={(e) => setOwner(e.target.value)} aria-label="Person">
+              <option value="all">Everyone</option>
+              {owners.map((o) => (
+                <option key={o.email} value={o.email}>{o.name} ({o.count})</option>
+              ))}
+            </ToolbarSelect>
+          )}
           <ToolbarSelect value={sort} onChange={(e) => setSort(e.target.value as LeadSort)} aria-label="Sort">
             {LEAD_SORTS.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
           </ToolbarSelect>
@@ -395,9 +437,13 @@ export default function LeadsPage() {
               </>
             ) : (
               <>
-                <p className={emptyTitle}>{EMPTY[view].title}</p>
-                <p className={emptyBody}>{EMPTY[view].body}</p>
-                {(view === 'active' || view === 'all') && (
+                <p className={emptyTitle}>{scope === 'team' ? 'Nothing here from the team' : EMPTY[view].title}</p>
+                <p className={emptyBody}>
+                  {scope === 'team'
+                    ? `Leads other people work show here. None of them are in ${LEAD_VIEWS.find((v) => v.id === view)!.label}.`
+                    : EMPTY[view].body}
+                </p>
+                {scope === 'mine' && (view === 'active' || view === 'all') && (
                   <button onClick={() => setModal({ mode: 'new' })} className={`${btnPrimarySm} mt-2`}>
                     <Plus size={14} /> Add a lead
                   </button>
@@ -407,47 +453,56 @@ export default function LeadsPage() {
           </div>
         ) : (
           <>
-            <ul className={rowList} aria-label="Leads">
-              {/* Column heads, and select-all, where there is room for both. */}
-              <li className="hidden md:flex items-center gap-3 px-3 h-8 border-b border-hairline dark:border-hairline-dark mb-1">
-                <input
-                  type="checkbox"
-                  checked={allShownSelected}
-                  onChange={() =>
-                    setSelected(allShownSelected ? new Set() : new Set(shown.map((l) => l.id)))
-                  }
-                  aria-label="Select all shown leads"
-                  className="w-4 h-4 accent-brand dark:[color-scheme:dark]"
-                />
-                <span className="w-8" />
-                <div className="flex-1 min-w-0 flex items-center gap-4">
-                  <span className={`w-[28%] text-[12px] font-medium ${faintText}`}>Business</span>
-                  <span className={`flex-1 text-[12px] font-medium ${faintText}`}>Note</span>
-                  <div className="flex items-center gap-1 flex-shrink-0">
-                    <span className={`w-[118px] pl-2.5 text-[12px] font-medium ${faintText}`}>Status</span>
-                    <span className={`w-[72px] text-[12px] font-medium ${faintText}`}>Potential</span>
-                    <span className={`w-[118px] pl-2.5 text-[12px] font-medium ${faintText}`}>Follow up</span>
-                    <span className={`hidden lg:inline w-[88px] pl-2 text-[12px] font-medium ${faintText}`}>Added by</span>
-                    <span className={`hidden lg:inline w-14 text-right text-[12px] font-medium ${faintText}`}>Updated</span>
-                    <span className="w-[68px]" />
-                  </div>
+            {/* Column heads, and select-all, where there is room for both.
+                Indented by the day box's own padding so they sit over the rows. */}
+            <div className="hidden md:flex items-center gap-3 px-4 h-8 mb-1">
+              <input
+                type="checkbox"
+                checked={allShownSelected}
+                onChange={() =>
+                  setSelected(allShownSelected ? new Set() : new Set(shown.map((l) => l.id)))
+                }
+                aria-label="Select all shown leads"
+                className="w-4 h-4 accent-brand dark:[color-scheme:dark]"
+              />
+              <span className="w-8" />
+              <div className="flex-1 min-w-0 flex items-center gap-4">
+                <span className={`w-[28%] text-[12px] font-medium ${faintText}`}>Business</span>
+                <span className={`flex-1 text-[12px] font-medium ${faintText}`}>Note</span>
+                <div className="flex items-center gap-1 flex-shrink-0">
+                  <span className={`w-[118px] pl-2.5 text-[12px] font-medium ${faintText}`}>Status</span>
+                  <span className={`w-[72px] text-[12px] font-medium ${faintText}`}>Potential</span>
+                  <span className={`w-[118px] pl-2.5 text-[12px] font-medium ${faintText}`}>Follow up</span>
+                  {scope === 'team' && (
+                    <span className={`hidden lg:inline w-[88px] pl-2 text-[12px] font-medium ${faintText}`}>Owner</span>
+                  )}
+                  <span className={`hidden lg:inline w-14 text-right text-[12px] font-medium ${faintText}`}>Updated</span>
+                  <span className="w-[68px]" />
                 </div>
-              </li>
-              {shown.map((lead) => (
-                <LeadRow
-                  key={lead.id}
-                  lead={lead}
-                  today={today}
-                  now={now}
-                  selected={selected.has(lead.id)}
-                  onToggle={() => toggle(lead.id)}
-                  onOpen={() => openLead(lead.id)}
-                  onStatus={(s) => changeStatus(lead, s)}
-                  onPotential={(p) => changePotential(lead, p)}
-                  onFollowUp={(d) => changeFollowUp(lead, d)}
-                />
+              </div>
+            </div>
+            {/* One low-contrast box per day the leads were reached out. */}
+            <div className="flex flex-col gap-3" aria-label="Leads by day">
+              {groupByDay(shown, reachDay).map((g) => (
+                <DayGroup key={g.day} title={dayTitle(g.day, today)} summary={dayGroupSummary(g.items)}>
+                  {g.items.map((lead) => (
+                    <LeadRow
+                      key={lead.id}
+                      lead={lead}
+                      today={today}
+                      now={now}
+                      showOwner={scope === 'team'}
+                      selected={selected.has(lead.id)}
+                      onToggle={() => toggle(lead.id)}
+                      onOpen={() => openLead(lead.id)}
+                      onStatus={(s) => changeStatus(lead, s)}
+                      onPotential={(p) => changePotential(lead, p)}
+                      onFollowUp={(d) => changeFollowUp(lead, d)}
+                    />
+                  ))}
+                </DayGroup>
               ))}
-            </ul>
+            </div>
             {visible.length > limit && (
               <div className="flex justify-center mt-3">
                 <button onClick={() => setLimit((n) => n + PAGE)} className={btnGhostSm}>
@@ -489,6 +544,10 @@ export default function LeadsPage() {
           onPotential={(p) => changePotential(openLeadObj, p)}
           onFollowUp={(d) => changeFollowUp(openLeadObj, d)}
           onNote={(body) => addLeadNote(openLeadObj.id, body)}
+          people={people}
+          canReassign={isAdmin || assigneeOf(openLeadObj).email === myEmail}
+          onAssign={(to) => runWrite(() => setLeadAssignee(openLeadObj, to), 'hand the lead over')}
+          onBrief={(patch, log) => runWrite(() => setLeadBrief(openLeadObj.id, patch, log), 'save the brief')}
           onOnboard={() => setOnboarding(openLeadObj)}
           onOpenClient={(id) => navigate(`/client/${id}`)}
           onDelete={async () => {
@@ -540,6 +599,8 @@ interface RowProps {
   lead: Lead;
   today: string;
   now: number;
+  /** Team view: whose lead it is. In My leads every row is mine. */
+  showOwner: boolean;
   selected: boolean;
   onToggle: () => void;
   onOpen: () => void;
@@ -551,19 +612,19 @@ interface RowProps {
 // One business per row. The name opens it; status, stars and follow-up change
 // right here, because those are what change tens of times a day. A phone stacks
 // the row in three lines; a desktop reads it as a table.
-function LeadRow({ lead, today, now, selected, onToggle, onOpen, onStatus, onPotential, onFollowUp }: RowProps) {
+function LeadRow({ lead, today, now, showOwner, selected, onToggle, onOpen, onStatus, onPotential, onFollowUp }: RowProps) {
   const handle = primaryHandle(lead);
   const closed = leadStatus(lead.status).group === 'closed';
   const due = isDue(lead, today);
   // First name only: the sub line truncates and the column is narrow.
-  const by = addedBy(lead).split(' ')[0];
+  const by = showOwner ? assigneeOf(lead).name.split(' ')[0] : '';
   const sub = [handle && `@${handle.handle}`, lead.industry, lead.location].filter(Boolean).join(' · ');
   const profile = handle ? profileUrl(handle.field, handle.handle) : '';
   const wa = lead.whatsapp ? whatsappUrl(lead.phone) : '';
 
   return (
     <li
-      className={`group flex items-start md:items-center gap-3 px-3 py-2.5 md:py-1.5 min-h-[52px] rounded-card cursor-pointer transition-colors hover:bg-raised dark:hover:bg-raised-dark ${
+      className={`group flex items-start md:items-center gap-3 px-3 py-2.5 md:py-1.5 min-h-[52px] rounded-card cursor-pointer transition-colors hover:bg-hover dark:hover:bg-hover-dark ${
         selected ? 'bg-brand-soft/40 dark:bg-brand-softdark/40' : ''
       }`}
       onClick={onOpen}
@@ -606,7 +667,7 @@ function LeadRow({ lead, today, now, selected, onToggle, onOpen, onStatus, onPot
           {(sub || by) && (
             <p className={`text-[12px] truncate ${faintText}`}>
               {sub}
-              <span className="lg:hidden">{sub ? ' · ' : ''}by {by}</span>
+              {by && <span className="lg:hidden">{sub ? ' · ' : ''}{by}</span>}
             </p>
           )}
         </div>
@@ -634,9 +695,11 @@ function LeadRow({ lead, today, now, selected, onToggle, onOpen, onStatus, onPot
               />
             )}
           </span>
-          <span className={`hidden lg:inline w-[88px] pl-2 truncate text-[12px] ${bodyText}`} title={`Added by ${lead.ownerName || lead.ownerEmail}`}>
-            {by}
-          </span>
+          {showOwner && (
+            <span className={`hidden lg:inline w-[88px] pl-2 truncate text-[12px] ${bodyText}`} title={`Worked by ${assigneeOf(lead).name}`}>
+              {by}
+            </span>
+          )}
           <span className={`hidden lg:inline w-14 text-right text-[11px] tabular-nums ${faintText}`} title="Last updated">
             {ago(lead.updatedAt, now)}
           </span>

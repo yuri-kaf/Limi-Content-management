@@ -483,7 +483,8 @@ function MoreFields({ d, set, today, industries }: MoreProps) {
         <div>
           <label className={label} htmlFor="lead-source">Found on</label>
           <select id="lead-source" value={d.source} onChange={(e) => set('source', e.target.value as LeadSource)} className={input}>
-            {LEAD_SOURCES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
+            {/* Only the engine hands out engine leads; the option shows on one it made. */}
+            {LEAD_SOURCES.filter((s) => s.id !== 'engine' || d.source === 'engine').map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
           </select>
         </div>
         <div>

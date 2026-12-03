@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import {
   Instagram, Facebook, MessageCircle, Phone, Mail, Footprints, Users, CalendarDays, Globe,
-  MoreHorizontal, Star, ChevronDown, CalendarClock, X, Calendar,
+  MoreHorizontal, Star, ChevronDown, CalendarClock, X, Calendar, Radar,
 } from '../../icons';
 import { useTheme } from '../../contexts/ThemeContext';
 import { LeadPotential, LeadSource, LeadStatus } from '../../types';
@@ -34,6 +34,7 @@ const SOURCE_ICONS: Record<LeadSource, React.ComponentType<{ size?: number | str
   referral: Users,
   event: CalendarDays,
   website: Globe,
+  engine: Radar,
   other: MoreHorizontal,
 };
 

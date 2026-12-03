@@ -1,19 +1,22 @@
 import { useState } from 'react';
 import {
   X, Pencil, Trash2, Instagram, Facebook, Globe, MessageCircle, Phone, Mail, ArrowRight,
-  Handshake, Send, Link2,
+  Handshake, Send, Link2, ChevronDown,
 } from '../../icons';
-import { Lead, LeadLostReason, LeadPotential, LeadStatus } from '../../types';
+import { Lead, LeadLostReason, LeadPotential, LeadStatus, Offer, PainPoint } from '../../types';
 import { useLeadActivity } from '../../store';
+import { useAuth } from '../../contexts/AuthContext';
 import {
-  ago, followUpLabel, leadStatus, lostReasonLabel, primaryHandle, profileUrl, sourceLabel,
+  ago, assigneeOf, followUpLabel, leadStatus, lostReasonLabel, primaryHandle, profileUrl, sourceLabel,
   socialLinkLabel, telUrl, websiteUrl, whatsappUrl,
 } from '../../leads';
+import LeadBrief from './LeadBrief';
+import { Initial, PersonMenu } from './EngineBits';
 import { runWrite } from '../../utils';
 import { FollowUpPicker, LeadStatusSelect, PotentialStars, SourceIcon } from './LeadBits';
 import {
   sheetOverlay, sheetPanel, btnIcon, btnIconDanger, btnGhostSm, btnGhost, btnSuccess, heading,
-  bodyText, faintText, readout, sectionLabel, textarea, btnPrimarySm, focusRing,
+  bodyText, faintText, readout, sectionLabel, textarea, btnPrimarySm, focusRing, workspaceTab, workspaceTabList,
 } from '../../ui';
 
 interface Props {
@@ -29,6 +32,11 @@ interface Props {
   onOnboard: () => void;
   onOpenClient: (clientId: string) => void;
   onDelete: () => void;
+  /** Who a lead can be handed to. */
+  people: { email: string; name: string }[];
+  canReassign: boolean;
+  onAssign: (to: { email: string; name: string }) => void;
+  onBrief: (patch: { painPoints?: PainPoint[]; offers?: Offer[] }, log?: string) => Promise<unknown>;
 }
 
 // TikTok has no lucide mark; SourceIcon draws it.
@@ -38,9 +46,14 @@ const TikTok = () => <SourceIcon source="tiktok" size={13} />;
 // one tap, where they stand, and what has been said so far, newest first.
 export default function LeadSheet({
   lead, today, canDelete, onClose, onEdit, onStatus, onPotential, onFollowUp, onNote,
-  onOnboard, onOpenClient, onDelete,
+  onOnboard, onOpenClient, onDelete, people, canReassign, onAssign, onBrief,
 }: Props) {
   const { entries, loading } = useLeadActivity(lead.id);
+  const { currentUser } = useAuth();
+  const owner = assigneeOf(lead);
+  // Brief first: it is what you read before you message them. History is one
+  // tap away and says how many entries it holds.
+  const [tab, setTab] = useState<'brief' | 'history'>('brief');
   const [note, setNote] = useState('');
   const [sending, setSending] = useState(false);
   const handle = primaryHandle(lead);
@@ -112,6 +125,34 @@ export default function LeadSheet({
                 leadName={lead.name}
               />
             )}
+            {/* Whose lead it is, and the one place to hand it over. */}
+            {canReassign ? (
+              <PersonMenu
+                people={people}
+                current={owner.email}
+                me={currentUser?.email}
+                label={`Hand ${lead.name} to`}
+                onPick={(p) => p.email !== owner.email && onAssign(p)}
+                trigger={(t) => (
+                  <button
+                    type="button"
+                    {...t}
+                    aria-label={`Worked by ${owner.name}. Hand over`}
+                    title="Hand this lead to someone else"
+                    className={`ml-auto inline-flex items-center gap-1.5 h-8 pl-1 pr-2 rounded-full text-[12px] font-medium text-ink-soft dark:text-ink-softdark hover:bg-hover dark:hover:bg-hover-dark ${focusRing}`}
+                  >
+                    <Initial name={owner.name} />
+                    {owner.email === currentUser?.email ? 'Me' : owner.name.split(' ')[0]}
+                    <ChevronDown size={14} />
+                  </button>
+                )}
+              />
+            ) : (
+              <span className={`ml-auto inline-flex items-center gap-1.5 text-[12px] ${faintText}`}>
+                <Initial name={owner.name} />
+                {owner.name.split(' ')[0]}
+              </span>
+            )}
           </div>
 
           {lead.status === 'denied' && lead.lostReason && (
@@ -148,6 +189,22 @@ export default function LeadSheet({
             </div>
           )}
 
+          <div className="border-b border-hairline dark:border-hairline-dark -mx-5 px-5">
+            <div className={`${workspaceTabList} h-10`} role="tablist" aria-label="Lead details">
+              <button role="tab" aria-selected={tab === 'brief'} onClick={() => setTab('brief')} className={workspaceTab(tab === 'brief')}>
+                Brief
+              </button>
+              <button role="tab" aria-selected={tab === 'history'} onClick={() => setTab('history')} className={workspaceTab(tab === 'history')}>
+                History
+                {entries.length > 0 && <span className={`tabular-nums text-[11px] ${faintText}`}>{entries.length}</span>}
+              </button>
+            </div>
+          </div>
+
+          {tab === 'brief' && (
+            <>
+          <LeadBrief lead={lead} myName={currentUser?.name ?? 'Someone'} onBrief={onBrief} />
+
           <div>
             <p className={`${sectionLabel} mb-1.5`}>Note</p>
             {lead.note ? (
@@ -174,9 +231,12 @@ export default function LeadSheet({
             )}
           </dl>
 
+            </>
+          )}
+
           {/* History: what was said and every status move. */}
-          <div className="pt-3 border-t border-hairline dark:border-hairline-dark">
-            <p className={`${sectionLabel} mb-2`}>History</p>
+          {tab === 'history' && (
+          <div>
             <div className="flex gap-2 mb-3">
               <textarea
                 value={note}
@@ -222,6 +282,8 @@ export default function LeadSheet({
               </ol>
             )}
           </div>
+
+          )}
 
           <div className="flex items-center gap-2 pt-1">
             {lead.status !== 'onboarded' && (
