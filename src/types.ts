@@ -20,6 +20,8 @@ export interface AppUser {
   email: string;
   role: UserRole;
   assignedClientIds: string[];
+  /** May use the private lead engine. Only the engine's owner can set it. */
+  leadEngine?: boolean;
   createdAt: number;
 }
 
@@ -176,7 +178,7 @@ export type LeadStatus =
 // the rest are there for whoever sells next.
 export type LeadSource =
   | 'instagram' | 'tiktok' | 'facebook' | 'whatsapp' | 'call' | 'email'
-  | 'walk-in' | 'referral' | 'event' | 'website' | 'other';
+  | 'walk-in' | 'referral' | 'event' | 'website' | 'engine' | 'other';
 
 export type LeadLostReason =
   | 'not-interested' | 'no-budget' | 'price' | 'has-agency' | 'in-house'
@@ -184,6 +186,44 @@ export type LeadLostReason =
 
 /** How good a client they would be: 3 is the best. Absent means not rated yet. */
 export type LeadPotential = 1 | 2 | 3;
+
+/** What we sell. Labels live in SERVICES in src/leadEngine.ts. */
+export type ServiceId = 'seo' | 'website' | 'social' | 'gmb' | 'ads';
+
+/** A pain point starts as our guess from public data; the call confirms it or not. */
+export type PainState = 'guess' | 'confirmed' | 'wrong';
+
+export interface PainPoint {
+  id: string;
+  text: string;
+  service?: ServiceId;
+  state: PainState;
+  /** A link that proves it: a screenshot, a speed report, a search. */
+  evidence?: string;
+  /** Who last confirmed, rejected or added it. */
+  by?: string;
+}
+
+/** suggested = what we think fits; interested = what they asked about. */
+export type OfferState = 'suggested' | 'interested';
+
+export interface Offer {
+  service: ServiceId;
+  state: OfferState;
+}
+
+export type EngineTier = 'A' | 'B' | 'C';
+
+/** What the lead engine knew when it handed the lead over. */
+export interface EngineBrief {
+  prospectId: string;
+  score: number;
+  tier: EngineTier;
+  signals: string[];
+  whyNow?: string;
+  opener?: string;
+  auditUrl?: string;
+}
 
 export interface Lead {
   id: string;
@@ -223,13 +263,73 @@ export interface Lead {
   statusAt: number;
   /** The client this lead became, once onboarded. */
   clientId?: string;
+  /** Who works the lead. Absent on older leads: whoever added it. */
+  assigneeEmail?: string;
+  assigneeName?: string;
+  /** When it was first reached out to (first left To contact). */
+  reachedAt?: number;
+  painPoints?: PainPoint[];
+  offers?: Offer[];
+  engine?: EngineBrief;
 }
 
 /** What the lead form produces. */
 export type LeadDraft = Omit<
   Lead,
-  'id' | 'ownerEmail' | 'ownerName' | 'createdAt' | 'updatedAt' | 'statusAt' | 'clientId'
+  | 'id' | 'ownerEmail' | 'ownerName' | 'createdAt' | 'updatedAt' | 'statusAt' | 'clientId'
+  | 'assigneeEmail' | 'assigneeName' | 'reachedAt' | 'painPoints' | 'offers' | 'engine'
 >;
+
+// ─── Lead engine ─────────────────────────────────────────────────────────────
+
+export type ProspectStatus = 'new' | 'assigned' | 'skipped';
+
+export type ProspectRole = 'agent' | 'team' | 'broker-owner' | 'loan-officer' | 'mortgage-broker';
+
+export type SkipReason = 'not-fit' | 'has-agency' | 'duplicate' | 'bad-data' | 'too-small' | 'other';
+
+/** One person the engine found, waiting in the private inbox at prospects/{id}. */
+export interface Prospect {
+  id: string;
+  /** The person. */
+  name: string;
+  /** Their team or brand, when they trade under one. */
+  business?: string;
+  role: ProspectRole;
+  /** Brokerage or lender. */
+  company?: string;
+  city?: string;
+  state?: string;
+  phone?: string;
+  email?: string;
+  /** Where the email came from: "their website", "brokerage roster". */
+  emailSource?: string;
+  website?: string;
+  instagram?: string;
+  facebook?: string;
+  tiktok?: string;
+  linkedin?: string;
+  youtube?: string;
+  score: number;
+  tier: EngineTier;
+  signals: string[];
+  painPoints: { text: string; service?: ServiceId; evidence?: string }[];
+  offers: ServiceId[];
+  whyNow?: string;
+  opener?: string;
+  auditUrl?: string;
+  /** "22 sales in 12 months · avg $480K". */
+  stats?: string;
+  status: ProspectStatus;
+  skipReason?: SkipReason;
+  leadId?: string;
+  assigneeEmail?: string;
+  assigneeName?: string;
+  /** Who took, assigned or skipped it. */
+  handledBy?: string;
+  foundAt: number;
+  updatedAt: number;
+}
 
 // ─── Daily check-ins ─────────────────────────────────────────────────────────
 

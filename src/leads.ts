@@ -58,6 +58,7 @@ export const LEAD_SOURCES: { id: LeadSource; label: string }[] = [
   { id: 'referral', label: 'Referral' },
   { id: 'event', label: 'Event' },
   { id: 'website', label: 'Website' },
+  { id: 'engine', label: 'Lead engine' },
   { id: 'other', label: 'Other' },
 ];
 
@@ -439,9 +440,10 @@ export function sortLeads(leads: Lead[], sort: LeadSort, today: string): Lead[] 
   });
 }
 
-/** Follow-ups due today or overdue: the number the sidebar shows. */
-export function leadsDue(leads: Lead[], today: string): number {
-  return leads.filter((l) => isDue(l, today)).length;
+/** Follow-ups due today or overdue: the number the sidebar shows. With an
+ *  email, only that person's leads count. */
+export function leadsDue(leads: Lead[], today: string, myEmail?: string): number {
+  return leads.filter((l) => isDue(l, today) && (!myEmail || assigneeOf(l).email === myEmail)).length;
 }
 
 /** "3d ago" for the list's last-touched column. */
@@ -455,4 +457,108 @@ export function ago(ms: number, now: number): string {
   if (days < 30) return `${days}d ago`;
   const months = Math.floor(days / 30);
   return months < 12 ? `${months}mo ago` : `${Math.floor(months / 12)}y ago`;
+}
+
+// ─── Who works a lead ────────────────────────────────────────────────────────
+
+/** Who works the lead: whoever it was handed to, else whoever added it. */
+export function assigneeOf(lead: Pick<Lead, 'assigneeEmail' | 'assigneeName' | 'ownerEmail' | 'ownerName'>): {
+  email: string;
+  name: string;
+} {
+  if (lead.assigneeEmail) {
+    return { email: lead.assigneeEmail, name: (lead.assigneeName ?? '').trim() || lead.assigneeEmail.split('@')[0] };
+  }
+  return { email: lead.ownerEmail, name: addedBy(lead) };
+}
+
+export type LeadScope = 'mine' | 'team';
+
+/** My leads are the ones I work; Team is everyone else's. Never both. */
+export function inScope(lead: Lead, scope: LeadScope, myEmail: string | undefined): boolean {
+  const mine = assigneeOf(lead).email === myEmail;
+  return scope === 'mine' ? mine : !mine;
+}
+
+/** Everyone who works a lead, most leads first, for the Team person filter. */
+export function leadOwners(leads: Lead[], myEmail?: string): { email: string; name: string; count: number }[] {
+  return leadAdders(
+    leads.map((l) => {
+      const a = assigneeOf(l);
+      return { ownerEmail: a.email, ownerName: a.name };
+    }),
+    myEmail,
+  );
+}
+
+// ─── Day groups ──────────────────────────────────────────────────────────────
+
+/** The day a lead belongs to in the list: when it was reached out, else added. */
+export function reachDay(lead: Pick<Lead, 'reachedAt' | 'createdAt'>): string {
+  return dayOf(lead.reachedAt ?? lead.createdAt);
+}
+
+/** Items grouped by day, newest day first; order inside a day is kept. */
+export function groupByDay<T>(items: T[], dayFn: (item: T) => string): { day: string; items: T[] }[] {
+  const map = new Map<string, T[]>();
+  for (const item of items) {
+    const d = dayFn(item);
+    const list = map.get(d);
+    if (list) list.push(item);
+    else map.set(d, [item]);
+  }
+  return [...map.entries()]
+    .sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([day, list]) => ({ day, items: list }));
+}
+
+/** "Today", "Yesterday", "Thu 29 Oct", or "Wed 31 Dec 2025" in another year. */
+export function dayTitle(day: string, today: string): string {
+  if (day === today) return 'Today';
+  if (day === addDays(today, -1)) return 'Yesterday';
+  const [y, m, d] = day.split('-').map(Number);
+  const date = new Date(y, m - 1, d, 12);
+  const weekday = date.toLocaleDateString('en-GB', { weekday: 'short' });
+  const rest = date.toLocaleDateString('en-GB', {
+    day: 'numeric', month: 'short', ...(day.slice(0, 4) === today.slice(0, 4) ? {} : { year: 'numeric' }),
+  });
+  return `${weekday} ${rest}`;
+}
+
+/** "5 reached out · 2 to contact": the line on the right of a day box. */
+export function dayGroupSummary(leads: Pick<Lead, 'status'>[]): string {
+  const fresh = leads.filter((l) => l.status === 'new').length;
+  const reached = leads.length - fresh;
+  return [reached > 0 && `${reached} reached out`, fresh > 0 && `${fresh} to contact`].filter(Boolean).join(' · ');
+}
+
+/** The reach-out stamp, set once: when a lead first leaves To contact. */
+export function reachedPatch(
+  lead: Pick<Lead, 'status' | 'reachedAt'>,
+  next: LeadStatus,
+  now: number,
+): { reachedAt?: number } {
+  return lead.status === 'new' && next !== 'new' && !lead.reachedAt ? { reachedAt: now } : {};
+}
+
+/**
+ * Who a lead can be handed to: the team's accounts (an admin can list them),
+ * plus anyone already working a lead, so it still works for someone who can't
+ * list users. Me first, then by name; clients never.
+ */
+export function teamPeople(
+  users: { email: string; name: string; role: string }[],
+  leads: Lead[],
+  me?: { email: string; name: string } | null,
+): { email: string; name: string }[] {
+  const map = new Map<string, string>();
+  for (const u of users) if (u.role !== 'client' && u.email) map.set(u.email, u.name || u.email.split('@')[0]);
+  for (const l of leads) {
+    const a = assigneeOf(l);
+    if (a.email && !map.has(a.email)) map.set(a.email, a.name);
+  }
+  if (me?.email) map.set(me.email, me.name || map.get(me.email) || me.email.split('@')[0]);
+  return [...map.entries()]
+    .map(([email, name]) => ({ email, name }))
+    .sort((a, b) => Number(b.email === me?.email) - Number(a.email === me?.email) || a.name.localeCompare(b.name));
 }

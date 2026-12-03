@@ -31,6 +31,17 @@ service cloud.firestore {
       return hasProfile() && profile().role == 'social-media-manager';
     }
 
+    // The lead engine is Ashim's own tool. Its owner always has it; anyone
+    // else only once the owner sets leadEngine on their profile. Clients never.
+    function isEngineOwner() {
+      return signedIn() && request.auth.token.email == 'ashimkaflebiz@gmail.com';
+    }
+
+    function canUseEngine() {
+      return isEngineOwner() ||
+        (hasProfile() && profile().role != 'client' && profile().get('leadEngine', false) == true);
+    }
+
     function isAssigned(clientId) {
       return hasProfile() && profile().assignedClientIds.hasAny([clientId]);
     }
@@ -52,7 +63,12 @@ service cloud.firestore {
       allow read: if isAdmin();
 
       // Admin-only writes are what prevent a user from promoting themselves.
-      allow create, update, delete: if isAdmin();
+      // Engine access is the owner's alone to grant, so another admin can't
+      // hand it to themselves.
+      allow create: if isAdmin() && (isEngineOwner() || !('leadEngine' in request.resource.data));
+      allow update: if isAdmin() && (isEngineOwner() ||
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny(['leadEngine']));
+      allow delete: if isAdmin();
     }
 
     match /clients/{clientId} {
@@ -123,6 +139,13 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isAdmin();
       }
+    }
+
+    // What the lead engine found. Private to engine users; taking one turns it
+    // into an ordinary lead the whole team can see. Only the owner deletes.
+    match /prospects/{prospectId} {
+      allow read, create, update: if canUseEngine();
+      allow delete: if isEngineOwner();
     }
 
     // Daily check-ins: one document per person per day, keyed day_userId.

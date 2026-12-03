@@ -29,8 +29,11 @@ import { useAuth } from './contexts/AuthContext';
 import {
   AppUser, Business, BusinessDraft, Checkin, CheckinTask, Campaign, CampaignDraft, CampaignStatus, Client, ClientReview,
   Comment, ContentItem, ContentStatus, FolderColor, Idea, IdeaStatus, Lead, LeadDraft,
-  LeadLostReason, LeadPotential, LeadStatus, MediaType, Platform, Share,
+  LeadLostReason, LeadPotential, LeadStatus, MediaType, Offer, PainPoint, Platform, Prospect, Share,
+  SkipReason,
 } from './types';
+import { reachedPatch } from './leads';
+import { prospectToLead } from './leadEngine';
 import { generateId, generateShareToken, publicAppOrigin } from './utils';
 import {
   DEFAULT_BUSINESS_ID, defaultBusinessFor, firstBusinessFirst, planBusinessMigration,
@@ -1253,6 +1256,8 @@ export function useLeads(enabled = true) {
         createdAt: now,
         updatedAt: now,
         statusAt: now,
+        // A lead added as already messaged was reached out to just now.
+        ...(draft.status !== 'new' ? { reachedAt: now } : {}),
       });
       const entryId = generateId();
       const entry: Comment = {
@@ -1278,6 +1283,7 @@ export function useLeads(enabled = true) {
         ...leadWrite(draft, true),
         updatedAt: now,
         ...(moved ? { statusAt: now } : {}),
+        ...reachedPatch(lead, draft.status, now),
       });
       if (moved) {
         await writeLeadActivity(lead.id, `moved this to ${LEAD_STATUS_LABELS[draft.status]}`, me);
@@ -1296,6 +1302,7 @@ export function useLeads(enabled = true) {
         status,
         updatedAt: now,
         ...(lead.status !== status ? { statusAt: now } : {}),
+        ...reachedPatch(lead, status, now),
         lostReason: status === 'denied' && lostReason ? lostReason : deleteField(),
       });
       if (lead.status !== status) {
@@ -1387,6 +1394,7 @@ export function useLeads(enabled = true) {
             status,
             statusAt: now,
             updatedAt: now,
+            ...reachedPatch(l, status, now),
             ...(status === 'denied' ? {} : { lostReason: deleteField() }),
           });
         })
@@ -1403,9 +1411,32 @@ export function useLeads(enabled = true) {
     await deleteDoc(doc(leadsCol(), leadId));
   }, []);
 
+  // Handing a lead to someone else. Who added it stays on record.
+  const setLeadAssignee = useCallback(
+    async (lead: Lead, to: { email: string; name: string }) => {
+      await updateDoc(doc(leadsCol(), lead.id), {
+        assigneeEmail: to.email,
+        assigneeName: to.name,
+        updatedAt: Date.now(),
+      });
+      await writeLeadActivity(lead.id, `handed this lead to ${to.name}`, me);
+    },
+    [me]
+  );
+
+  // Pain points and services are written whole: they are short lists, and a
+  // whole write can't leave half an edit behind. The log line says what moved.
+  const setLeadBrief = useCallback(
+    async (leadId: string, patch: { painPoints?: PainPoint[]; offers?: Offer[] }, log?: string) => {
+      await updateDoc(doc(leadsCol(), leadId), { ...patch, updatedAt: Date.now() });
+      if (log) await writeLeadActivity(leadId, log, me);
+    },
+    [me]
+  );
+
   return {
     leads, loading, addLead, updateLead, setLeadStatus, setLeadPotential, setLeadFollowUp,
-    addLeadNote, onboardLead, bulkSetLeadStatus, deleteLead,
+    addLeadNote, onboardLead, bulkSetLeadStatus, deleteLead, setLeadAssignee, setLeadBrief,
   };
 }
 
@@ -1435,6 +1466,99 @@ export function useLeadActivity(leadId: string | undefined) {
   }, [leadId]);
 
   return { entries, loading };
+}
+
+// ─── Lead engine ─────────────────────────────────────────────────────────────
+
+// prospects/{id}: what the engine found, readable only by people with engine
+// access (firestore.rules). Taking or assigning one writes the lead, its first
+// log line and the prospect's new state in one batch, so a prospect is never
+// marked assigned without its lead, nor handed over twice.
+function prospectsCol() {
+  return collection(db, 'prospects');
+}
+
+export function useProspects(enabled = true) {
+  const { currentUser } = useAuth();
+  const [prospects, setProspects] = useState<Prospect[]>([]);
+  const [loading, setLoading] = useState(true);
+  const me = useMemo<Actor>(
+    () => ({ email: currentUser?.email ?? '', name: currentUser?.name ?? 'Someone' }),
+    [currentUser]
+  );
+
+  useEffect(() => {
+    if (!enabled) {
+      setProspects([]);
+      setLoading(false);
+      return;
+    }
+    const unsubscribe = onSnapshot(
+      query(prospectsCol(), orderBy('foundAt', 'desc')),
+      (snap) => {
+        setProspects(snap.docs.map((d) => ({ ...(d.data() as Omit<Prospect, 'id'>), id: d.id })));
+        setLoading(false);
+      },
+      (err) => {
+        console.error('[limi] prospects subscription failed', err);
+        setLoading(false);
+      }
+    );
+    return unsubscribe;
+  }, [enabled]);
+
+  const assignProspect = useCallback(
+    async (p: Prospect, to: { email: string; name: string }) => {
+      const now = Date.now();
+      const leadRef = doc(leadsCol());
+      const batch = writeBatch(db);
+      batch.set(leadRef, prospectToLead(p, to, me, now));
+      const entryId = generateId();
+      const self = to.email === me.email;
+      const entry: Comment = {
+        id: entryId,
+        kind: 'system',
+        body: self ? 'took this lead from the lead engine' : `found this with the lead engine and handed it to ${to.name}`,
+        authorEmail: me.email,
+        authorName: me.name,
+        createdAt: now,
+      };
+      batch.set(doc(leadActivityCol(leadRef.id), entryId), entry);
+      batch.update(doc(prospectsCol(), p.id), {
+        status: 'assigned',
+        leadId: leadRef.id,
+        assigneeEmail: to.email,
+        assigneeName: to.name,
+        handledBy: me.name,
+        updatedAt: now,
+      });
+      await batch.commit();
+      return leadRef.id;
+    },
+    [me]
+  );
+
+  const skipProspect = useCallback(
+    async (p: Prospect, reason: SkipReason) => {
+      await updateDoc(doc(prospectsCol(), p.id), {
+        status: 'skipped', skipReason: reason, handledBy: me.name, updatedAt: Date.now(),
+      });
+    },
+    [me]
+  );
+
+  const restoreProspect = useCallback(async (p: Prospect) => {
+    await updateDoc(doc(prospectsCol(), p.id), {
+      status: 'new', skipReason: deleteField(), handledBy: deleteField(), updatedAt: Date.now(),
+    });
+  }, []);
+
+  const importProspects = useCallback(async (list: Omit<Prospect, 'id'>[]) => {
+    await commitInChunks(list.map((p) => (b: WriteBatch) => b.set(doc(prospectsCol()), p)));
+    return list.length;
+  }, []);
+
+  return { prospects, loading, assignProspect, skipProspect, restoreProspect, importProspects };
 }
 
 // ─── Daily check-ins ─────────────────────────────────────────────────────────

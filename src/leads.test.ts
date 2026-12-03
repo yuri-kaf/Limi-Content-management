@@ -3,6 +3,7 @@ import {
   LEAD_STATUSES, addDays, addedBy, leadAdders, addMonths, findDuplicates, followUpLabel, followUpState, handleOf,
   inView, leadsDue, matchesQuery, nameFromHandle, parseProfileInput, phoneKey, primaryHandle,
   profileUrl, socialLinkLabel, sortLeads, whatsappUrl,
+  assigneeOf, inScope, leadOwners, reachDay, groupByDay, dayTitle, reachedPatch, dayGroupSummary, teamPeople,
 } from './leads';
 import { Lead } from './types';
 
@@ -242,5 +243,83 @@ describe('leadAdders', () => {
   });
   it('puts me first whatever my count', () => {
     expect(leadAdders([i, i, a], 'a@limi.test').map((x) => x.name)).toEqual(['Ashim', 'Ichchha']);
+  });
+});
+
+describe('assignment and scope', () => {
+  const mine = lead({ id: 'a', ownerEmail: 'me@limi.test', ownerName: 'Ashim' });
+  const handedToMe = lead({ id: 'b', assigneeEmail: 'me@limi.test', assigneeName: 'Ashim' });
+  const handedAway = lead({ id: 'c', ownerEmail: 'me@limi.test', assigneeEmail: 'i@limi.test', assigneeName: 'Ichchha' });
+
+  it('falls back to whoever added an older lead', () => {
+    expect(assigneeOf(mine)).toEqual({ email: 'me@limi.test', name: 'Ashim' });
+    expect(assigneeOf(handedAway)).toEqual({ email: 'i@limi.test', name: 'Ichchha' });
+  });
+
+  it('puts each lead in exactly one of My leads and Team', () => {
+    const all = [mine, handedToMe, handedAway];
+    expect(all.filter((l) => inScope(l, 'mine', 'me@limi.test')).map((l) => l.id)).toEqual(['a', 'b']);
+    expect(all.filter((l) => inScope(l, 'team', 'me@limi.test')).map((l) => l.id)).toEqual(['c']);
+  });
+
+  it('lists owners by who works the lead, not who added it', () => {
+    expect(leadOwners([mine, handedToMe, handedAway]).map((o) => [o.name, o.count])).toEqual([
+      ['Ashim', 2],
+      ['Ichchha', 1],
+    ]);
+  });
+});
+
+describe('day groups', () => {
+  const at = (day: string, h = 12) => new Date(`${day}T${String(h).padStart(2, '0')}:00:00`).getTime();
+
+  it('dates a lead by when it was reached out, else when it was added', () => {
+    expect(reachDay(lead({ createdAt: at('2026-10-30'), reachedAt: at('2026-11-01') }))).toBe('2026-11-01');
+    expect(reachDay(lead({ createdAt: at('2026-10-30') }))).toBe('2026-10-30');
+  });
+
+  it('groups newest day first and keeps the order inside a day', () => {
+    const items = [
+      { id: 'x', d: '2026-11-01' }, { id: 'y', d: '2026-11-02' }, { id: 'z', d: '2026-11-01' },
+    ];
+    expect(groupByDay(items, (i) => i.d).map((g) => [g.day, g.items.map((i) => i.id)])).toEqual([
+      ['2026-11-02', ['y']],
+      ['2026-11-01', ['x', 'z']],
+    ]);
+  });
+
+  it('titles days the way people say them', () => {
+    expect(dayTitle(TODAY, TODAY)).toBe('Today');
+    expect(dayTitle('2026-11-01', TODAY)).toBe('Yesterday');
+    expect(dayTitle('2026-10-29', TODAY)).toBe('Thu 29 Oct');
+    expect(dayTitle('2025-12-31', TODAY)).toBe('Wed 31 Dec 2025');
+  });
+
+  it('sums a day as reached out and still to contact', () => {
+    const ls = [lead(), lead({ status: 'positive' }), lead({ status: 'new' })];
+    expect(dayGroupSummary(ls)).toBe('2 reached out · 1 to contact');
+    expect(dayGroupSummary([lead({ status: 'new' })])).toBe('1 to contact');
+    expect(dayGroupSummary([lead()])).toBe('1 reached out');
+  });
+
+  it('stamps the reach-out time only when a lead first leaves To contact', () => {
+    expect(reachedPatch(lead({ status: 'new' }), 'approached', 5)).toEqual({ reachedAt: 5 });
+    expect(reachedPatch(lead({ status: 'new' }), 'new', 5)).toEqual({});
+    expect(reachedPatch(lead({ status: 'approached' }), 'positive', 5)).toEqual({});
+    expect(reachedPatch(lead({ status: 'new', reachedAt: 2 }), 'approached', 5)).toEqual({});
+  });
+});
+
+describe('teamPeople', () => {
+  it('lists the team once, me first, and never a client', () => {
+    const users = [
+      { email: 's@limi.test', name: 'Sachit', role: 'social-media-manager' },
+      { email: 'c@client.test', name: 'Client', role: 'client' },
+      { email: 'me@limi.test', name: 'Ashim', role: 'admin' },
+    ];
+    const leads = [lead({ ownerEmail: 'i@limi.test', ownerName: 'Ichchha' })];
+    expect(teamPeople(users, leads, { email: 'me@limi.test', name: 'Ashim' }).map((p) => p.name)).toEqual([
+      'Ashim', 'Ichchha', 'Sachit',
+    ]);
   });
 });
