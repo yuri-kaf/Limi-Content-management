@@ -1,4 +1,5 @@
 import { AppUser, Client, ContentItem, FolderColor } from './types.js';
+import { canUseEngine } from './leadEngine.js';
 
 export interface NavClient {
   id: string;
@@ -15,6 +16,8 @@ export interface NavModel {
   showLeads: boolean;
   /** Daily check-ins are the team's too. */
   showTasks: boolean;
+  /** The private lead engine: its owner and whoever the owner granted it. */
+  showEngine: boolean;
 }
 
 // "Needs someone else" is the only count worth putting in navigation: it is the
@@ -26,7 +29,7 @@ export function awaitingReview(content: ContentItem[]): number {
 export function buildNav(clients: Client[], user: AppUser | null): NavModel {
   // Auth resolves asynchronously; rendering an empty tree beats flashing every
   // client at a user whose role has not arrived yet.
-  if (!user) return { clients: [], showTeam: false, showLeads: false, showTasks: false };
+  if (!user) return { clients: [], showTeam: false, showLeads: false, showTasks: false, showEngine: false };
 
   const visible =
     user.role === 'client'
@@ -43,5 +46,6 @@ export function buildNav(clients: Client[], user: AppUser | null): NavModel {
     showTeam: user.role === 'admin',
     showLeads: user.role !== 'client',
     showTasks: user.role !== 'client',
+    showEngine: canUseEngine(user),
   };
 }

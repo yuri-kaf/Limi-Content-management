@@ -9,7 +9,7 @@ import Logo from './Logo';
 import MenuButton from './m3/Menu';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
-import { useClients, useLeads } from '../store';
+import { useClients, useLeads, useProspects } from '../store';
 import { dayOf, leadsDue } from '../leads';
 import { buildNav } from '../nav';
 import {
@@ -65,7 +65,10 @@ export default function AppShell({ children }: { children: ReactNode }) {
   // The Leads badge: follow-ups due today or late. The leads page itself
   // subscribes again; Firestore shares the one listener's cache between them.
   const { leads } = useLeads(nav.showLeads);
-  const due = leadsDue(leads, dayOf(Date.now()));
+  // Only my follow-ups: a teammate's late lead is theirs to chase.
+  const due = leadsDue(leads, dayOf(Date.now()), currentUser?.email);
+  const { prospects } = useProspects(nav.showEngine);
+  const engineNew = prospects.filter((p) => p.status === 'new' && p.tier === 'A').length;
   const width = collapsed ? SIDEBAR_RAIL : SIDEBAR_WIDTH;
 
   // Inside a client board the useful gesture is "get me out", not "show me the
@@ -110,6 +113,8 @@ export default function AppShell({ children }: { children: ReactNode }) {
       ? 'Team'
       : location.pathname === '/leads'
         ? 'Leads'
+      : location.pathname === '/engine'
+        ? 'Lead engine'
       : location.pathname === '/tasks'
         ? 'Tasks'
       : location.pathname === '/clients'
@@ -123,6 +128,7 @@ export default function AppShell({ children }: { children: ReactNode }) {
     activeClientId,
     activePath: location.pathname,
     leadsDue: due,
+    engineNew,
     onNavigate: go,
   };
 

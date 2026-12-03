@@ -48,6 +48,7 @@ const MAP = {
   GripVertical: 'drag_indicator',
   Handshake: 'handshake',
   Hash: 'tag',
+  HelpCircle: 'help',
   History: 'history',
   Home: 'home',
   Hourglass: 'hourglass_top',
@@ -60,6 +61,7 @@ const MAP = {
   Link: 'link',
   Link2: 'link',
   ListChecks: 'checklist',
+  Lock: 'lock',
   LogOut: 'logout',
   Mail: 'mail',
   Megaphone: 'campaign',
@@ -76,10 +78,12 @@ const MAP = {
   Phone: 'call',
   Play: 'play_arrow',
   Plus: 'add',
+  Radar: 'radar',
   RotateCcw: 'undo',
   Search: 'search',
   Send: 'send',
   Shield: 'shield',
+  SkipNext: 'skip_next',
   SlidersHorizontal: 'tune',
   Sort: 'sort',
   Star: 'star',
@@ -88,7 +92,9 @@ const MAP = {
   Target: 'person_search',
   Today: 'today',
   Trash2: 'delete',
+  Upload: 'upload',
   User: 'person',
+  UserPlus: 'person_add',
   Users: 'group',
   X: 'close',
   XCircle: 'cancel',
@@ -227,3 +233,9 @@ export const User = make('User');
 export const Users = make('Users');
 export const X = make('X');
 export const XCircle = make('XCircle');
+export const HelpCircle = make('HelpCircle');
+export const Lock = make('Lock');
+export const Radar = make('Radar');
+export const SkipNext = make('SkipNext');
+export const Upload = make('Upload');
+export const UserPlus = make('UserPlus');

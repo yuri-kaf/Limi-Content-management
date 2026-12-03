@@ -1,4 +1,4 @@
-import { LayoutGrid, ListChecks, Users, Home, Target, X } from '../icons';
+import { LayoutGrid, ListChecks, Users, Home, Target, Radar, X } from '../icons';
 import { NavModel } from '../nav';
 import FolderIcon from './FolderIcon';
 import Logo from './Logo';
@@ -10,6 +10,8 @@ interface Props {
   activePath: string;
   /** Lead follow-ups due today or late. */
   leadsDue?: number;
+  /** A-tier prospects waiting in the engine. */
+  engineNew?: number;
   /** The 72px Material rail instead of the 240px drawer. */
   collapsed: boolean;
   onNavigate: (path: string) => void;
@@ -30,7 +32,7 @@ interface Dest {
 // menu button. Theme, account and sign-out live in the top bar, so the rail is
 // only places: the four destinations, then the clients.
 export default function Sidebar({
-  nav, activeClientId, activePath, leadsDue = 0, collapsed, onNavigate, onClose,
+  nav, activeClientId, activePath, leadsDue = 0, engineNew = 0, collapsed, onNavigate, onClose,
 }: Props) {
   const dests: Dest[] = [
     { path: '/', label: 'Today', icon: Home },
@@ -38,6 +40,9 @@ export default function Sidebar({
     { path: '/clients', label: 'Clients', icon: LayoutGrid },
     ...(nav.showLeads
       ? [{ path: '/leads', label: 'Leads', icon: Target, badge: leadsDue, badgeLabel: `${leadsDue} follow-ups due` }]
+      : []),
+    ...(nav.showEngine
+      ? [{ path: '/engine', label: 'Engine', icon: Radar, badge: engineNew, badgeLabel: `${engineNew} top leads to review` }]
       : []),
     ...(nav.showTeam ? [{ path: '/users', label: 'Team', icon: Users }] : []),
   ];

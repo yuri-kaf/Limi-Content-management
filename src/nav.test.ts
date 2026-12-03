@@ -1,4 +1,5 @@
 import { awaitingReview, buildNav } from './nav';
+import { ENGINE_OWNER_EMAIL } from './leadEngine';
 import { AppUser, Client, ContentItem } from './types';
 
 function item(over: Partial<ContentItem> = {}): ContentItem {
@@ -64,7 +65,7 @@ describe('buildNav', () => {
   });
 
   it('is empty while the user is still resolving', () => {
-    expect(buildNav(clients, null)).toEqual({ clients: [], showTeam: false, showLeads: false, showTasks: false });
+    expect(buildNav(clients, null)).toEqual({ clients: [], showTeam: false, showLeads: false, showTasks: false, showEngine: false });
   });
 
   it('shows leads to the team and never to a client', () => {
@@ -77,5 +78,14 @@ describe('buildNav', () => {
     expect(buildNav(clients, user('admin')).showTasks).toBe(true);
     expect(buildNav(clients, user('social-media-manager')).showTasks).toBe(true);
     expect(buildNav(clients, user('client', ['bolt'])).showTasks).toBe(false);
+  });
+});
+
+describe('lead engine entry', () => {
+  it('shows only for the owner and people the owner granted it', () => {
+    expect(buildNav([], user('admin')).showEngine).toBe(false);
+    expect(buildNav([], { ...user('admin'), email: ENGINE_OWNER_EMAIL }).showEngine).toBe(true);
+    expect(buildNav([], { ...user('social-media-manager'), leadEngine: true }).showEngine).toBe(true);
+    expect(buildNav([], { ...user('client'), leadEngine: true }).showEngine).toBe(false);
   });
 });

@@ -1,4 +1,5 @@
 import { AppUser, Client, FolderColor } from './types';
+import { canUseEngine } from './leadEngine.js';
 import { isInternalStage } from './utils';
 
 export type PaletteKind = 'page' | 'client' | 'content' | 'command';
@@ -79,6 +80,9 @@ export function buildIndex(clients: Client[], user: AppUser | null): PaletteItem
   if (!isClientRole) {
     items.push({ id: 'page-tasks', kind: 'page', label: 'Tasks', detail: 'Daily plan and check-in', path: '/tasks', keywords: 'check in checklist standup brief blockers plan today tomorrow' });
     items.push({ id: 'page-leads', kind: 'page', label: 'Leads', detail: 'Businesses to win', path: '/leads', keywords: 'sales prospects pipeline crm follow up' });
+  }
+  if (canUseEngine(user)) {
+    items.push({ id: 'page-engine', kind: 'page', label: 'Lead engine', detail: 'Leads the engine found', path: '/engine', keywords: 'prospects found scored realtors mortgage assign' });
   }
   if (user.role === 'admin') {
     items.push({ id: 'page-users', kind: 'page', label: 'Team', detail: 'People and roles', path: '/users', keywords: 'users staff permissions' });
